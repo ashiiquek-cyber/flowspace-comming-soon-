@@ -9,6 +9,8 @@ export interface HeroModelState {
   stair: number;
   /** 0–1: the camera rises from just below eye level to a higher three-quarter view */
   rise: number;
+  /** Progress along the photograph flight path in stage four. */
+  flight: number;
 }
 
-export const createHeroModelState = (): HeroModelState => ({ assemble: 0, stair: 0, rise: 0 });
+export const createHeroModelState = (): HeroModelState => ({ assemble: 0, stair: 0, rise: 0, flight: 0 });
