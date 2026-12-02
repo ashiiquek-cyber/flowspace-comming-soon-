@@ -387,13 +387,12 @@ export const SunStudy: React.FC = () => {
         ref={mountRef}
         className={failed ? 'hidden' : 'relative w-full h-[clamp(190px,32svh,300px)]'}
         style={{ maskImage: FRAME_FADE, WebkitMaskImage: FRAME_FADE, maskComposite: "intersect", WebkitMaskComposite: "source-in" }}
-      >
-        {failed && (
-          <p className="absolute inset-0 grid place-items-center label text-center px-6">
-            The 3D model needs WebGL, which this browser has turned off.
-          </p>
-        )}
-      </div>
+      />
+      {failed && (
+        <p className="label text-center px-6 py-8">
+          The 3D model needs WebGL, which this browser has turned off.
+        </p>
+      )}
 
         <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-[1fr_auto] sm:items-end border-t border-line pt-5">
           <label className="block">
