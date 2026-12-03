@@ -116,10 +116,43 @@ const buildHouse = () => {
   // Roof: deep eaves outside, sloping in toward the open court
   add(ringRoof(7.05, 4.65, 2.25, 2.9, 4.45), mat(COLORS.roof, { side: THREE.DoubleSide, roughness: 0.85 }));
 
-  // A tree growing up through the opening
-  add(new THREE.CylinderGeometry(0.09, 0.13, 3.1, 8), mat(COLORS.trunk), -0.7, 1.95, 0.6);
-  add(new THREE.IcosahedronGeometry(1.25, 1), mat(COLORS.tree, { flatShading: true }), -0.7, 4.3, 0.6);
-  add(new THREE.IcosahedronGeometry(0.8, 1), mat(COLORS.tree, { flatShading: true }), 0.1, 3.7, 0.2);
+  // Timber window surrounds and projecting sills on each elevation.
+  const timber = mat(0x816950);
+  for (let face = 0; face < 4; face++) {
+    const elevation = new THREE.Group();
+    house.add(elevation);
+    elevation.rotation.y = face * Math.PI / 2;
+    for (const x of [-3.6, 3.6]) {
+      for (const offset of [-0.76, 0, 0.76]) {
+        elevation.add(add(new THREE.BoxGeometry(0.08, 1.12, 0.14), timber, x + offset, 1.75, 6.04));
+      }
+      elevation.add(add(new THREE.BoxGeometry(1.7, 0.09, 0.28), timber, x, 1.21, 6.06));
+      elevation.add(add(new THREE.BoxGeometry(1.62, 0.08, 0.15), timber, x, 2.28, 6.04));
+    }
+    elevation.add(add(new THREE.BoxGeometry(14.1, 0.14, 0.12), timber, 0, 2.85, 7));
+  }
+
+  // Forking limbs carry an irregular crown above the courtyard roof.
+  const bark = mat(COLORS.trunk);
+  const fork = new THREE.Vector3(-0.56, 2.65, 0.46);
+  const limb = (base: THREE.Vector3, tip: THREE.Vector3, radius: number) => {
+    const axis = tip.clone().sub(base);
+    const branch = add(new THREE.CylinderGeometry(radius * 0.56, radius, axis.length(), 7), bark);
+    branch.position.copy(base).lerp(tip, 0.5);
+    branch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
+  };
+  limb(new THREE.Vector3(-0.8, 0.42, 0.6), fork, 0.21);
+  const foliage = [0x546547, 0x75825a, 0x63734f].map(color => mat(color, { flatShading: true }));
+  const crown = new THREE.IcosahedronGeometry(1, 1);
+  for (let i = 0; i < 9; i++) {
+    const angle = i * 2.4;
+    const reach = 0.55 + (i % 3) * 0.49;
+    const tip = new THREE.Vector3(fork.x + Math.cos(angle) * reach, 5.7 - reach + Math.sin(i) * 0.35, fork.z + Math.sin(angle) * reach);
+    limb(fork, tip, 0.10);
+    const leaves = add(crown, foliage[i % foliage.length], tip.x, tip.y, tip.z);
+    leaves.scale.set(1.03, 0.72 + (i % 2) * 0.18, 0.84);
+    leaves.rotation.y = angle;
+  }
 
   return house;
 };
@@ -163,12 +196,14 @@ export const SunStudy: React.FC = () => {
   const [season, setSeason] = useState<SeasonId>('December');
   const [failed, setFailed] = useState(false);
   const [touched, setTouched] = useState(false);
+  const stopOrbit = useRef(() => {});
   const target = useRef({ hour, declination: SEASONS[0].declination as number });
   const wake = useRef<() => void>(() => {});
   const scrub = useRef<ScrollTrigger | null>(null);
 
   // Any control the visitor touches ends the scroll's hold on the sun
   const takeControl = () => {
+    stopOrbit.current();
     scrub.current?.kill();
     scrub.current = null;
   };
@@ -187,7 +222,7 @@ export const SunStudy: React.FC = () => {
       onUpdate: follow,
       onRefresh: follow,
     });
-    return takeControl;
+    return () => { scrub.current?.kill(); };
   }, [scrollDriven]);
 
   const declination = SEASONS.find((s) => s.id === season)!.declination;
@@ -241,6 +276,7 @@ export const SunStudy: React.FC = () => {
     const view = { theta: 0.62, phi: 0.6, thetaTo: 0.62, phiTo: 0.6 };
     const now = { ...target.current };
     let auto = !prefersReducedMotion();
+    stopOrbit.current = () => { auto = false; };
     let visible = true;
     let dirty = true;
     let raf = 0;
@@ -338,31 +374,41 @@ export const SunStudy: React.FC = () => {
     };
   }, []);
 
-  const altitude = Math.round((Math.asin(sunVector(hour, declination).up) * 180) / Math.PI);
+  const direction = sunVector(hour, declination);
+  const altitude = Math.asin(direction.up) * 180 / Math.PI;
+  const shadowLength = (Math.hypot(direction.east, direction.north) / direction.up).toFixed(1);
+  const chartY = (h: number) => 90 - Math.asin(sunVector(h, declination).up) * 180 / Math.PI;
+  const profile = Array.from({ length: 41 }, (_, i) => `${i * 2.5},${chartY(7 + i / 4)}`).join(' ');
 
   return (
     <div>
       {/* Long morning and evening shadows fade out at the frame instead of being cut off */}
       <div
         ref={mountRef}
-        className="relative w-full aspect-square sm:aspect-[16/10]"
+        className={failed ? 'hidden' : 'relative w-full h-[clamp(190px,32svh,300px)]'}
         style={{ maskImage: FRAME_FADE, WebkitMaskImage: FRAME_FADE, maskComposite: "intersect", WebkitMaskComposite: "source-in" }}
-      >
-        {failed && (
-          <p className="absolute inset-0 grid place-items-center label text-center px-6">
-            The 3D model needs WebGL, which this browser has turned off.
-          </p>
-        )}
-      </div>
+      />
+      {failed && (
+        <p className="label text-center px-6 py-8">
+          The 3D model needs WebGL, which this browser has turned off.
+        </p>
+      )}
 
-      {!failed && (
         <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-[1fr_auto] sm:items-end border-t border-line pt-5">
           <label className="block">
             <span className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-x-4 gap-y-1">
-              <span className="label">Time of day</span>
+              <span className="label">Solar time · Wayanad</span>
               <span className="text-[15px] tabular-nums" aria-live="off">
-                {formatHour(hour)}, sun {altitude}° above the horizon
+                {formatHour(hour)} · {Math.round(altitude)}° elevation
               </span>
+            </span>
+            <span className="relative block h-16 mt-4" aria-hidden="true">
+              <svg viewBox="0 0 100 90" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
+                <polygon points={`0,90 ${profile} 100,90`} fill="#bc8a47" opacity=".12" />
+                <polyline points={profile} fill="none" stroke="#a5743c" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+                <line x1={(hour - 7) * 10} x2={(hour - 7) * 10} y1={90 - altitude} y2="90" stroke="#a5743c" strokeDasharray="2 3" vectorEffect="non-scaling-stroke" />
+              </svg>
+              <span className="absolute size-2.5 rounded-full bg-[#a5743c] -translate-x-1/2 -translate-y-1/2" style={{ left: `${(hour - 7) * 10}%`, top: `${100 * (1 - altitude / 90)}%` }} />
             </span>
             <input
               type="range"
@@ -371,7 +417,8 @@ export const SunStudy: React.FC = () => {
               step={0.25}
               value={hour}
               onChange={(e) => { takeControl(); setHour(Number(e.target.value)); }}
-              aria-valuetext={`${formatHour(hour)}, sun ${altitude} degrees above the horizon`}
+              aria-label="Solar time"
+              aria-valuetext={`${formatHour(hour)}, sun ${Math.round(altitude)} degrees above the horizon`}
               className="sun-range mt-3 w-full"
             />
             <span className="mt-1 flex justify-between label" aria-hidden="true">
@@ -392,10 +439,10 @@ export const SunStudy: React.FC = () => {
             ))}
           </div>
         </div>
-      )}
-      <p className={`label mt-4 transition-opacity duration-500 ${touched ? 'opacity-0' : ''}`} aria-hidden={touched}>
+      <p className="mt-5 text-[15px] text-ink-muted">A 1 m post casts a {shadowLength} m shadow on level ground.</p>
+      {!failed && <p className={`label mt-4 transition-opacity duration-500 ${touched ? 'opacity-0' : ''}`} aria-hidden={touched}>
         {scrollDriven ? 'Scroll to carry the sun through the day, or drag the model to turn it.' : 'Drag the model to turn it.'}
-      </p>
+      </p>}
     </div>
   );
 };

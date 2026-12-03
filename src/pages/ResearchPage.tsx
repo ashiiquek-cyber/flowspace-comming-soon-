@@ -49,11 +49,11 @@ export const ResearchPage: React.FC = () => {
           </p>
           <div ref={sunRef} className="mt-8 md:mt-10">
             {showSun ? (
-              <Suspense fallback={<div className="w-full aspect-square sm:aspect-[16/10]" />}>
+              <Suspense fallback={<div className="w-full h-[clamp(190px,32svh,300px)]" />}>
                 <SunStudy />
               </Suspense>
             ) : (
-              <div className="w-full aspect-square sm:aspect-[16/10]" />
+              <div className="w-full h-[clamp(190px,32svh,300px)]" />
             )}
           </div>
         </div>

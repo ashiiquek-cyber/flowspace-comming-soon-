@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createPaperFlight } from './paperFlight';
+import type { ProjectItem } from '../data/projects';
 import type { HeroModelState } from './heroModelState';
 
 /**
@@ -11,6 +13,7 @@ import type { HeroModelState } from './heroModelState';
  */
 
 interface Props {
+  projects: ProjectItem[];
   state: React.MutableRefObject<HeroModelState>;
   /** Draw a single frame and never animate (reduced motion) */
   still?: boolean;
@@ -195,7 +198,7 @@ const concreteTexture = () => {
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
-const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) => {
+const HeroTower: React.FC<Props> = ({ projects, state, still = false, onReady, onFail }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const cb = useRef({ onReady, onFail });
   cb.current = { onReady, onFail };
@@ -331,11 +334,12 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
     };
 
     const look = new THREE.Vector3();
-    const place = (w: number, h: number) => {
+    const place = (w: number, h: number, dt: number) => {
       const aspect = w / h;
       camera.aspect = aspect;
       // Fit the tower's height on wide screens and its width on narrow ones
-      const dist = Math.max(41, 28 / aspect);
+      const pullback = THREE.MathUtils.smoothstep(state.current.flight, 0, 0.55);
+      const dist = THREE.MathUtils.lerp(Math.max(41, 28 / aspect), Math.max(73, 34 / aspect), pullback);
       const rise = state.current.rise;
       // The front tips up towards a cursor above it (the view drops) and down towards one below;
       // never so low that the view slips under the podium
@@ -344,6 +348,8 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       camera.position.set(0, look.y + Math.sin(el) * dist, Math.cos(el) * dist);
       camera.lookAt(look);
       camera.updateProjectionMatrix();
+      const viewWidth = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect;
+      paper.update(state.current.flight, rise > 0.1, viewWidth, w < 768, still ? 0 : dt);
     };
 
     // On narrow screens the scattered boxes gather closer in, so they still frame the emblem
@@ -371,7 +377,7 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       }
       input.pitch += (input.pitchTo - input.pitch) * (1 - Math.exp(-dt * 6));
       layout(time);
-      place(w, h);
+      place(w, h, dt);
       renderer.render(scene, camera);
       if (!ready) { ready = true; cb.current.onReady?.(); }
     };
@@ -385,6 +391,8 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       if (still) { draw(performance.now()); return; }
       if (!raf && visible) raf = requestAnimationFrame(frame);
     };
+
+    const paper = createPaperFlight(projects, scene, kick);
 
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = mount;
@@ -407,9 +415,11 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
 
     // Dragging turns it by hand. Sideways turns the tower and coasts on release; up and down tips the
     // view, springing back. On touch only sideways drags are taken: up and down still scroll the page
+    let pressX = 0, pressY = 0, moved = false;
     const onDown = (ev: PointerEvent) => {
       if (drag.id >= 0 || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
       if (ev.pointerType === 'mouse') ev.preventDefault();
+      pressX = ev.clientX; pressY = ev.clientY; moved = false;
       drag.id = ev.pointerId;
       drag.x = ev.clientX;
       drag.y = ev.clientY;
@@ -420,6 +430,7 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
     };
     const onDrag = (ev: PointerEvent) => {
       if (ev.pointerId !== drag.id) return;
+      moved ||= Math.hypot(ev.clientX - pressX, ev.clientY - pressY) > 5;
       const now = performance.now();
       const turn = (ev.clientX - drag.x) * (DRAG_TURN / Math.max(mount.clientWidth, 320));
       input.yaw += turn;
@@ -440,6 +451,16 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       drag.id = -1;
       if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
       canvas.style.cursor = 'grab';
+      if (ev.type === 'pointerup' && !moved && state.current.flight > 0) {
+        const bounds = canvas.getBoundingClientRect();
+        const pointer = new THREE.Vector2((ev.clientX - bounds.left) / bounds.width * 2 - 1,
+          1 - (ev.clientY - bounds.top) / bounds.height * 2);
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(pointer, camera);
+        const hit = ray.intersectObjects(scene.children.filter(o => o.visible), true)[0]?.object;
+        const id = hit?.userData.projectId ?? hit?.parent?.userData.projectId;
+        if (id) window.location.hash = `/project/${id}`;
+      }
     };
 
     if (!still) {
@@ -471,6 +492,7 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       canvas.removeEventListener('pointermove', onDrag);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
+      paper.dispose();
       const geometries = new Set<THREE.BufferGeometry>();
       scene.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) geometries.add(g); });
       geometries.forEach((g) => g.dispose());
@@ -482,7 +504,7 @@ const HeroTower: React.FC<Props> = ({ state, still = false, onReady, onFail }) =
       renderer.dispose();
       canvas.remove();
     };
-  }, [state, still]);
+  }, [projects, state, still]);
 
   return <div ref={mountRef} className="absolute inset-0" aria-hidden="true" />;
 };
